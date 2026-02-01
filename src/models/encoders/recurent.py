@@ -10,7 +10,7 @@ from .registry import (
 from ..types import *
 
 
-@register_config("lstm", "sequential")
+@register_config("lstm")
 @dataclass
 class RecurrentEncoderConfig:
     input_features: Optional[int]=128
@@ -24,7 +24,7 @@ class RecurrentEncoderConfig:
     num_layers: Optional[int]=3
     add_bias: Optional[bool]=True
     bidirectional: Optional[bool]=False
-    images_size: Tuple[int, int]=(112, 448)
+    images_size: Tuple[int, int]=(224, 448)
     patch_size: Tuple[int, int]=(16, 32)
 
 

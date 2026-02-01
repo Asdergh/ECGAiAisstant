@@ -23,14 +23,14 @@ class VITBlockOutput(NamedTuple):
     attention: PatchTensor
 
 
-@register_config("vit", "visual")
+@register_config("vit")
 @dataclass
 class VITTransformerConfig:
     name: Optional[str]="vit"
     data_domain: Optional[str]="visual"
     input_type: Optional[str]="signal"
-    image_size: Tuple[int, int]=(112, 224)
-    patch_size: Tuple[int, int]=(16, 16)
+    image_size: Tuple[int, int]=(224, 448)
+    patch_size: Tuple[int, int]=(16, 32)
     num_transformer_blocks: Optional[int]=4
     out_hidden_indices: Optional[List[int]]=field(default_factory=lambda: [0, 1, 2])
     embeddings_size: Optional[int]=128

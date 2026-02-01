@@ -38,92 +38,61 @@ class FCBlock(nn.Module):
 class FusionEncoder(nn.Module):
     def __init__(self, source_cfg: Optional[str]=None) -> None:
         super(FusionEncoder, self).__init__()
+
         self.manager = FusionManager()
         if (source_cfg is not None) \
             and (os.path.exists(source_cfg)):
             self.manager.load_config(source_cfg)
         else:
-            # print("CONFIGS WAS BUILEDE")
             self.manager.build_config()
         
-        self.cfg = self.manager.internel_config
+        self.cfg = self.manager._base
+        self.encoders = nn.ModuleDict({
+            k: load_model(c) 
+            for (k, c) in self.manager._encoders_cfg.items()
+        })
+        encodersN = len(self.encoders)
+        self.projections = nn.ModuleDict({
+            k: nn.Sequential(
+                nn.Linear((
+                    c.out_features_size 
+                    if c.out_features_size is not None
+                    else c.hiden_features_size
+                ), self.cfg.fusion_features_size),
+                get_activation(self.cfg.activation_fn)
+            ) for (k, c) in self.manager._encoders_cfg.items()
+        })
+        self.dropout = nn.Dropout(self.cfg.dropout_rate)
+        self.attention_vs = VITSelfAttention(hiden_features_size=encodersN * self.cfg.fusion_features_size)
+        self.attention_sv = VITSelfAttention(hiden_features_size=encodersN * self.cfg.fusion_features_size)
+        if self.cfg.apply_last_normalization:
+            self.ada_norm = AdaptiveLayerNormalization(self.cfg.fusion_features_size,
+                                                       self.cfg.randomize_normaliation)
     
-    
-    def build_encoders(self, split_type) -> nn.ModuleDict:
-        models = {}
-        ckpt_pkg = self.cfg["checkpoints"][split_type]
-        for (k, c) in self.manager.cfg_splits[split_type].items():
-            model = load_model(c)
-            if (ckpt_pkg is not None) \
-                and (k in ckpt_pkg):
-                if os.path.exists(ckpt_pkg[k]):
-                    model.load_state_dict(torch.load(ckpt_pkg[k], weights_only=True))
-                    model.eval()
-                else:
-                    raise ValueError(f"counld find ckepoints at location: {ckpt_pkg[k]}")
-            models.update({k: model})
-        return nn.ModuleDict(models)
-        
-    def build_fusion_encoder(self):
-        #build registered models with there checkpoints
-        self.sequential_models = self.build_encoders("sequential")
-        self.visual_models = self.build_encoders("visual")
-        self._models = {
-            "sequential": self.sequential_models,
-            "visual": self.visual_models
-        }
-        ckpt_pkg = self.cfg["checkpoints"]["base"]
 
-        #build projections to project all features into fusion domain
-        def get_projections(split_type: str):
-            projection_blocks = {}
-            cfgs = self.manager.cfg_splits[split_type]
-            for k in cfgs.keys():
-                hiden_d = (
-                    cfgs[k].out_features_size
-                    if cfgs[k].out_features_size is not None
-                    else cfgs[k].hiden_features_size
-                )
-                projection = FCBlock(hiden_d, self.cfg["fusion_features_size"])
-                if k in ckpt_pkg:
-                    projection.load_state_dict(torch.load(ckpt_pkg[k], weights_only=True))
-                projection_blocks.update({k: projection})
-            return projection_blocks
-        sequential_pj = get_projections("sequential")
-        visual_pj = get_projections("visual")
-        self.projections = nn.ModuleDict(sequential_pj | visual_pj)
-
-        #build fusion blocks for calculate the correlation between activations
-        fused_N = len(self.sequential_models) + len(self.visual_models)
-        self.fusion_gates = nn.Parameter(torch.normal(0, 1, (fused_N * self.cfg["fusion_features_size"], )))
-        self.fusion = VITSelfAttention("tanh", fused_N *  self.cfg["fusion_features_size"])
-        self.activation = get_activation(self.cfg["activation_fn"])
-
-    
     def forward(self, seq_input: SequenceTensor, freq_input: ImageTensor) -> Dict[str, Any]:
         
-        def forward_throught(input: torch.Tensor, split_type: str):
-            activations = []
-            for (k, model) in self._models[split_type].items():
-                x = model(input)
-                print(k, x.size())
-                x = self.projections[k](x)
-                activations.append(x)
-            return (
-                activations[0]
-                if len(activations) == 1
-                else torch.stack(activations, dim=-1)
-            )
+        freq_tokens = self.encoders["vit"](freq_input)
+        freq_tokens = self.projections["vit"](freq_tokens)
+        seq_tokens = self.encoders["lstm"](seq_input)
+        seq_tokens = self.projections["lstm"](seq_tokens)
         
-        sequentials = forward_throught(seq_input, "sequential")
-        visuals = forward_throught(freq_input, "visual")
-        features_vs = torch.cat([visuals, sequentials], dim=-1)
-        features_sv = torch.cat([sequentials, visuals], dim=-1)
+        tokens_vs = torch.cat([freq_tokens, seq_tokens], dim=-1)
+        vs_attention_weights = self.attention_vs(tokens_vs)      
         
-        fusion_vs = self.fusion(features_vs)
-        fusion_sv = self.fusion(features_sv)
-        fused_features = self.fusion_gates * fusion_vs + (1 - self.fusion_gates) * fusion_sv
-        return fused_features
+        tokens_sv = torch.cat([seq_tokens, freq_tokens], dim=-1)
+        sv_attention_weights = self.attention_sv(tokens_sv)
+
+        h = self.cfg.fusion_features_size
+        features = F.softmax(sv_attention_weights[..., :h] \
+                            + sv_attention_weights[..., h:] \
+                            + vs_attention_weights[..., :h]  \
+                            + vs_attention_weights[..., h:], dim=-1)
+        
+        features = self.ada_norm(features)
+        features = self.dropout(features)
+        return features
+        
         
         
         
@@ -134,12 +103,21 @@ class FusionEncoder(nn.Module):
 
 
 if __name__ == "__main__":
-    model = FusionEncoder("test.yaml")
-    model.build_fusion_encoder()
-    test_sq = torch.normal(0, 1, (10, 1000, 128))
-    test_specs = torch.normal(0, 1, (10, 1, 224, 448))
-    output = model(test_sq, test_specs)
+    model = FusionEncoder()
+    print(model)
+    print(sum([p.numel() for p in model.parameters()]))
+    test1 = torch.normal(0, 1, (10, 1000, 128))
+    test2 = torch.normal(0, 1, (10, 1, 224, 448))
+    output = model(test1, test2)
     print(output.size())
+    # model.build_fusion_encoder()
+    # test_sq = torch.normal(0, 1, (10, 1000, 128))
+    # test_specs = torch.normal(0, 1, (10, 1, 224, 448))
+    # output = model(test_sq, test_specs)
+    # print(output.size())
+
+
+
 
 
 

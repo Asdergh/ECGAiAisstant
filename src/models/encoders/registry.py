@@ -9,17 +9,6 @@ from ..types import *
 
 
 
-_CONFIGS_REGISTRY: Dict[str, Dict[str, Any]] = {"sequential": {}, "visual": {}}
-def register_config(name: str, type: str) -> Any:
-    def decorator(cls: Any) -> Any:
-        if not is_dataclass(cls):
-            raise TypeError(f"instance cls is not a dataclass: {type(cls)}, {cls.__mro__}")
-        if name in _CONFIGS_REGISTRY:
-            raise KeyError("{name} already in configs registry")
-        _CONFIGS_REGISTRY[type][name] = cls
-        return cls
-    return decorator
-
 _ACTIVATIONS = {
     "tanh": nn.Tanh,
     "sigmoid": nn.Sigmoid,
@@ -32,6 +21,20 @@ get_activation = lambda activation: (
     else _ACTIVATIONS[activation](dim=-1) if activation == "softmax"
     else _ACTIVATIONS[activation]()
 )
+
+
+_CONFIGS_REGISTRY: Dict[str, Dict[str, Any]] = {}
+def register_config(name: str) -> Any:
+    def decorator(cls: Any) -> Any:
+        if not is_dataclass(cls):
+            raise TypeError(f"instance cls is not a dataclass: {type(cls)}, {cls.__mro__}")
+        if name in _CONFIGS_REGISTRY:
+            raise KeyError("{name} already in configs registry")
+        if cls.name is None:
+            cls.name = name
+        _CONFIGS_REGISTRY[name] = cls
+        return cls
+    return decorator
 
 _ENCODERS_REGISTRY = {}
 def register_encoder(name: str):
@@ -50,107 +53,84 @@ def load_model(config: Union[str, Any]) -> nn.Module:
     return _ENCODERS_REGISTRY[config.name](config)
 
 
+
+@dataclass
+class ECGEncoderConfig:
+    num_heads: Optional[int]=4
+    encoder2include: Optional[List[str]]=field(default_factory=lambda: ["lstm", "vit"])
+    checkpoints: Dict[str, str]=field(default_factory=lambda: {})
+    apply_last_normalization: Optional[bool]=True
+    randomize_normaliation: Optional[bool]=True
+    activation_fn: Optional[str]="tanh"
+    fusion_features_size: Optional[int]=312
+    dropout_rate: Optional[float]=0.45
+
 class FusionManager():
 
-    def __init__(
-        self,
-        num_heads: Optional[int]=4,
-        encoder2include: Optional[List[str]]=["lstm", "vit"],
-        checkpoints: Optional[Dict[str, Dict[str, Any]]]={"sequential": {}, "visual": {}, "base": {}},
-        apply_last_normalization: Optional[bool]=True,
-        randomize_normaliation: Optional[bool]=True,
-        attention_activation: Optional[str]="tanh",
-        fusion_features_size: Optional[int]=312
-    ):
+    def __init__(self):
         # print(type(checkpoints))
-        self.internel_config: Dict[str, Any] = {
-            "num_heads": num_heads,
-            "encoders2include": encoder2include,
-            "checkpoints": checkpoints,
-            "apply_last_normalization": apply_last_normalization,
-            "randomize_normalization": randomize_normaliation,
-            "fusion_features_size": fusion_features_size,
-            "activation_fn": attention_activation
-        }
-        self.sequential: Dict[str, Any] = {}
-        self.visual: Dict[str, Any] = {}
+        self._base: ECGEncoderConfig = ECGEncoderConfig()
+        self._encoders_cfg: Dict[str, Any] = {}
         
-
-
-    def _back2structured(self, type, dict_cfg) -> Any:
-        return _CONFIGS_REGISTRY[type][dict_cfg.name](**dict_cfg)
+    def _back2structured(self, dict_cfg) -> Any:
+        return _CONFIGS_REGISTRY[dict_cfg.name](**dict_cfg)
     
     def build_config(self) -> None:
-        self.sequential = _CONFIGS_REGISTRY["sequential"]
-        self.visual = _CONFIGS_REGISTRY["visual"]
-        self.cfg_splits = {
-            "sequential": self.sequential,
-            "visual": self.visual
-        }
+        self._base = ECGEncoderConfig()
+        self._encoders_cfg = _CONFIGS_REGISTRY
 
     def save_config(self, path: str, split_mode: Optional[bool]=False) -> None:
-        base_cfg = OmegaConf.create(vars(self)["internel_config"])
-        # print(type(vars(self)["internel_config"]["checkpoints"]))
-        if not split_mode:
+        base_cfg = OmegaConf.structured(self._base)
+        if (not split_mode) and \
+            (os.path.isfile(path)):
             config = OmegaConf.merge({
-                "sequential": {k: OmegaConf.structured(c) for (k, c) in self.sequential.items()},
-                "visual": {k: OmegaConf.structured(c) for (k, c) in self.visual.items()},
-                "base": base_cfg
+                "base": base_cfg,
+                "encoders": {
+                    k: OmegaConf.structured(c) 
+                    for (k, c) in self._encoders_cfg.items()
+                }
             })
             OmegaConf.save(config, path)
-        
         else:
-            assert ("." not in path), \
-            (f"try to use split_mode: False for types like: {path}")
             if not os.path.exists(path):
                 os.mkdir(path)
-
-            def save_cfgf(configs: Union[Any, Dict[str, Any]], type: str=None): 
-                if not isinstance(configs, DictConfig):
-                    for (k, c) in configs.items():
-                        filename = os.path.join(path, f"{k}-{type}.yaml")
-                        OmegaConf.save(c, filename)
-                else:
-                    filename = os.path.join(path, f"{type}.yaml")
-                    OmegaConf.save(configs, filename)
-
-            save_cfgf(self.sequential, "sequential")
-            save_cfgf(self.visual, "visual")
-            save_cfgf(base_cfg, "base")
+            cfgs = [
+                (os.path.join(path, f"{k}.yaml"), OmegaConf.structured(c)) 
+                for (k, c) in self._encoders_cfg.items()
+            ]
+            OmegaConf.save(base_cfg, os.path.join(path, f"base.yaml"))
+            for (fname, cfg) in cfgs:
+                OmegaConf.save(cfg, fname) 
+                
             
-
     def load_config(self, source: Union[str, List[str]]) -> None:
-        source_isfile = False
-        if isinstance(source, str) and (os.path.isfile(source)):
-            config = OmegaConf.load(source)
-            self.sequential = {c.name: self._back2structured("sequential", c) for c in config.sequential.values()}
-            self.visual = {c.name: self._back2structured("visual", c) for c in config.visual.values()}
-            base_cfg = config.base
-            source_isfile = True
-        
-        elif isinstance(source, list) or (not source_isfile):
-            cfgs = {"sequential": self.sequential, "visual": self.visual}
-            if not source_isfile:
-                source = [os.path.join(source, file) for file in os.listdir(source)]
-            for path in source:
-                c = OmegaConf.load(path)
-                if not "base" in path:
-                    c = self._back2structured(c.name, c)
-                    split = os.path.basename(path).split(".")[0].split("-")[-1]
-                    cfgs[split].update({c.name: c})
-                else:
-                    base_cfg = c
-        
-        for (key, value) in base_cfg.items():
-            if key in self.internel_config:
-                self.internel_config[key] = value
+        if isinstance(source, str) \
+            and os.path.isfile(source):
+            cfg = OmegaConf.load(source)
+            self._base = cfg.base
+            self._encoders_cfg = {
+                k: self._back2structured(c)
+                for (k, c) in cfg.encoders.items()
+            }
+        else:
+            base_source = os.path.join(source, "base.yaml")
+            if isinstance(source, str):
+                source = [os.path.join(source, f) for f in os.listdir(source)]
+            self._encoders_cfg = {
+                os.path.basename(f).split(".")[0]: \
+                    self._back2structured(OmegaConf.load(f)) 
+                for f in source 
+                if "base" not in f
+            }
+            if os.path.exists(base_source):
+                self._base = OmegaConf.load(base_source)
             else:
-                raise KeyError(f"key error, {key} not specified in self.internel_config")
+                self._base = ECGEncoderConfig()
             
-        self.cfg_splits = {
-            "sequential": self.sequential,
-            "visual": self.visual
-        }   
+                
+                
+                
+    
             
             
 
