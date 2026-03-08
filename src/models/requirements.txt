@@ -13,3 +13,4 @@ tqdm~=4.67.1
 opencv-python~=4.11.0.86
 PyWavelets
 langchain-gigachat
+transformers

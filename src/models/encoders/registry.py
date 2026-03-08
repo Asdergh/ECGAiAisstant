@@ -76,8 +76,11 @@ class FusionManager():
         return _CONFIGS_REGISTRY[dict_cfg.name](**dict_cfg)
     
     def build_config(self) -> None:
+        # Создаём новые экземпляры конфигураций из всех зарегистрированных config-классов
         self._base = ECGEncoderConfig()
-        self._encoders_cfg = _CONFIGS_REGISTRY
+        self._encoders_cfg = {
+            name: cfg_cls() for name, cfg_cls in _CONFIGS_REGISTRY.items()
+        }
 
     def save_config(self, path: str, split_mode: Optional[bool]=False) -> None:
         base_cfg = OmegaConf.structured(self._base)
