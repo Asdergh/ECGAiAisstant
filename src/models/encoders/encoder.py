@@ -71,25 +71,43 @@ class FusionEncoder(nn.Module):
     
 
     def forward(self, seq_input: SequenceTensor, freq_input: ImageTensor) -> Dict[str, Any]:
-        
-        freq_tokens = self.encoders["vit"](freq_input)
-        freq_tokens = self.projections["vit"](freq_tokens)
-        seq_tokens = self.encoders["lstm"](seq_input)
-        seq_tokens = self.projections["lstm"](seq_tokens)
-        
-        tokens_vs = torch.cat([freq_tokens, seq_tokens], dim=-1)
-        vs_attention_weights = self.attention_vs(tokens_vs)      
-        
-        tokens_sv = torch.cat([seq_tokens, freq_tokens], dim=-1)
-        sv_attention_weights = self.attention_sv(tokens_sv)
+        """Запускает все зарегистрированные энкодеры, проецирует их выходы
+в общее пространство признаков и объединяет их (fusion).
+Изначально реализация была жёстко привязана к архитектуре ViT + LSTM
+и вычисляла два порядка внимания: vs и sv.
+В текущей версии архитектура обобщена: можно подключать любое число
+энкодеров (например, HuggingFace backbone).
+Размерность модулей attention для fusion задаётся при инициализации
+на основе числа энкодеров (`encodersN`), поэтому перед вычислением
+attention необходимо конкатенировать все проецированные выходы.
+        """
+
+        proj_tokens = []
+        # Выбираем входные данные в соответствии с конфигурацией энкодера (data_domain).
+        for name, enc in self.encoders.items():
+            cfg = self.manager._encoders_cfg[name]
+            domain = getattr(cfg, "data_domain", "temporal")
+            inp = freq_input if domain == "visual" else seq_input
+            t = enc(inp)
+            t = self.projections[name](t)
+            proj_tokens.append(t)
+
+        # Конкатенируем в двух порядках: исходном и обратном.
+        tokens_cat = torch.cat(proj_tokens, dim=-1)
+        tokens_rev = torch.cat(list(reversed(proj_tokens)), dim=-1)
+
+        vs_attention_weights = self.attention_vs(tokens_cat)
+        sv_attention_weights = self.attention_sv(tokens_rev)
 
         h = self.cfg.fusion_features_size
-        features = F.softmax(sv_attention_weights[..., :h] \
-                            + sv_attention_weights[..., h:] \
-                            + vs_attention_weights[..., :h]  \
-                            + vs_attention_weights[..., h:], dim=-1)
-        
-        features = self.ada_norm(features)
+        # Объединяем веса внимания и приводим результат к нужной размерности
+        combined = (vs_attention_weights + sv_attention_weights) * 0.5
+        weights = F.softmax(combined, dim=-1)
+        # # Используем первые `h` признаков как итоговое объединённое представление
+        features = weights[..., :h]
+
+        if self.cfg.apply_last_normalization:
+            features = self.ada_norm(features)
         features = self.dropout(features)
         return features
         

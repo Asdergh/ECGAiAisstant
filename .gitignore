@@ -3,7 +3,8 @@ src/models/meta
 src/models/test
 reserch_conv_att.ipynb
 reserch_token_generator.ipynb
-src/models/config.py
+# project configuration and helpers (now tracked)
+# src/models/config.py  <-- removed from ignore so code can be committed
 src/models/only_research_requirements.txt
 src/models/encoders/test.py
 
@@ -49,6 +50,7 @@ db.sqlite3-journal
 *.iml
 
 # Virtual environments
+.venv/
 env/
 venv/
 ENV/
@@ -77,6 +79,9 @@ coverage.xml
 # IPython
 profile_default/
 ipython_config.py
+
+# generated example configs
+cfg_example/
 
 # Celery beat schedule file
 celerybeat-schedule
