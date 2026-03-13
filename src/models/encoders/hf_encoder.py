@@ -19,6 +19,7 @@ class HFEncoderConfig:
     hf_model_name: Optional[str] = "google/vit-base-patch16-224-in21k"
     pretrained: Optional[bool] = True
     data_domain: Optional[str] = "visual"  # тип данных: "visual" (изображения) или "temporal"
+    use_cls: Optional[bool] = False           # сохраниать CLS токен на выходе
     hiden_features_size: Optional[int] = None  # будет автоматически заполнено из конфигурации HF модели
     out_features_size: Optional[int] = None    # размер выходного признакового пространства (если нужна проекция)
     projection_size: Optional[int] = 128       # размер скрытого слоя внутри проекционной головы
@@ -145,15 +146,15 @@ class HFEncoder(nn.Module):
 
         # Во многих vision-моделях первый токен — это CLS токен.
         # Он содержит глобальное представление изображения.
-        # Для задач, где нужны только патчи, его удаляют.
+        # Если мы тренируем семантическую голову, CLS нужен - не удаляем.
         if tokens.ndim == 3 and tokens.size(1) > 1:
-
-            """
-            Мы не знаем точное число ожидаемых патчей,
-            но если CLS токен присутствует, он обычно
-            стоит на позиции 0, поэтому безопасно его убрать.
-            """
-            tokens = tokens[:, 1:]
+            if not self.cfg.use_cls:
+                """
+                Мы не знаем точное число ожидаемых патчей,
+                но если CLS токен присутствует, он обычно
+                стоит на позиции 0, поэтому безопасно его убрать.
+                """
+                tokens = tokens[:, 1:]
 
         # Если задана проекционная голова — применяем её
         if self.proj is not None:
