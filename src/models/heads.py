@@ -5,11 +5,12 @@ from typing import Optional
 
 
 class SemanticHeadConfig:
-    """Simple configuration object for semantic head.
+    """Простой объект конфигурации для semantic head.
 
-    * ``input_dim`` -- dimension of incoming feature vector (e.g. CLS size)
-    * ``num_classes`` -- number of output classes for recognition task
-    * ``hidden_dim`` -- optional hidden layer size
+    * input_dim — размерность входного вектора признаков (например, размер CLS-токена)
+    * num_classes — количество выходных классов для задачи распознавания
+    * hidden_dim — (опционально) размер скрытого слоя, если требуется более сложная голова. Если не указано, используется input_dim.
+    * activation — функция активации для скрытого слоя (по умолчанию "relu
     """
     def __init__(
         self,
@@ -25,18 +26,17 @@ class SemanticHeadConfig:
 
 
 class SemanticHead(nn.Module):
-    """Head applied on top of CLS token for recognition/classification.
+    """Голова (head), применяемая к CLS-токену для задач распознавания/классификации.
 
-    Usage::
+    Использование::
 
         cfg = SemanticHeadConfig(input_dim=768, num_classes=10)
         head = SemanticHead(cfg)
         cls_token = torch.randn(B, C)
         logits = head(cls_token)
 
-    The module consists of one or two linear layers with an activation in
-    between. If ``cfg.hidden_dim`` == ``cfg.input_dim`` then the middle
-    layer is skipped.
+    Модуль состоит из одного или двух линейных слоёв с функцией активации между ними. 
+    Если cfg.hidden_dim == cfg.input_dim, то промежуточный слой пропускается.
     """
 
     def __init__(self, cfg: SemanticHeadConfig) -> None:
@@ -52,5 +52,27 @@ class SemanticHead(nn.Module):
         self.net = nn.Sequential(*layers)
 
     def forward(self, cls_tokens: torch.Tensor) -> torch.Tensor:
-        # expect shape (B,C)
+        # Ожидаемая размерность: (B, C)
         return self.net(cls_tokens)
+
+
+class PolicyHead(nn.Module):
+    """Голова (head) для сети политики в PPO, выдаёт логиты действий."""
+
+    def __init__(self, input_dim: int, num_actions: int):
+        super().__init__()
+        self.net = nn.Linear(input_dim, num_actions)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        return self.net(features)
+
+
+class ValueHead(nn.Module):
+    """Голова (head) для сети ценности в PPO, выдаёт оценку значения."""
+
+    def __init__(self, input_dim: int):
+        super().__init__()
+        self.net = nn.Linear(input_dim, 1)
+
+    def forward(self, features: torch.Tensor) -> torch.Tensor:
+        return self.net(features).squeeze(-1)
