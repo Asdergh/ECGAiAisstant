@@ -46,4 +46,20 @@ http://localhost:8001
 
 # Дополнительно
 
-При запуске на сервере необходимо будет для обоих сервисов в `docker-compose.yaml` раскомментировать рестарт!  
+При запуске на сервере необходимо будет для обоих сервисов в `docker-compose.yaml` раскомментировать рестарт!
+
+## PPO Agent
+
+Для обучения PPO агента с использованием энкодера:
+
+1. Подготовьте данные в формате, описанном в `src/agents/AgentPolicy.py` (папки по классам с .npy файлами).
+
+2. Настройте конфиг в `cfg_example/ppo_config.yaml`, указав пути к данным и параметры.
+
+3. Запустите обучение:
+
+```bash
+python src/agents/AgentPolicy.py --config cfg_example/ppo_config.yaml --agent ppo
+```
+
+Агент использует энкодер как feature extractor для policy и value сетей, реализует PPO с clipped loss и GAE.  
