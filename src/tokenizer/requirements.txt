@@ -1,0 +1,3 @@
+tokenizers
+sentencepiece
+pymorphy3
